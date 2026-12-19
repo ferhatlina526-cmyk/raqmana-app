@@ -977,19 +977,19 @@
     // =========================================================================
     // 6. Subscription-Gated Extraction (Deduct Credit on Success Only)
     // =========================================================================
-    async function extractFromSingleImage(dataUrl, partRows) {
-      if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) {
-        throw new Error('صورة الكشف غير صالحة أو تالفة');
+    const WORKER_URL = 'https://damp-mountain-e314.ferhatlina526.workers.dev';
+
+    async function extractRowsFromWorker(images) {
+      const res = await fetch(WORKER_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ images }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'فشل الاتصال بخادم الذكاء الاصطناعي');
       }
-      await new Promise((r) => setTimeout(r, 550));
-      return partRows.map((s, idx) => ({
-        row_index: idx + 1,
-        student_name: s.scannedName,
-        continuous_assessment: s.ca,
-        quiz: s.quiz,
-        exam: s.exam,
-        confidence: s.confidence,
-      }));
+      return Array.isArray(data.rows) ? data.rows : [];
     }
 
     document.getElementById('extract-btn').addEventListener('click', async () => {
@@ -1019,13 +1019,10 @@
       let succeeded = false;
 
       try {
-        const part1Rows = await extractFromSingleImage(state.image1DataUrl, demoStudentsPart1);
-        mergedRawRows = mergedRawRows.concat(part1Rows);
+        const imagesToSend = [state.image1DataUrl];
+        if (state.image2DataUrl) imagesToSend.push(state.image2DataUrl);
 
-        if (state.image2DataUrl) {
-          const part2Rows = await extractFromSingleImage(state.image2DataUrl, demoStudentsPart2);
-          mergedRawRows = mergedRawRows.concat(part2Rows);
-        }
+        mergedRawRows = await extractRowsFromWorker(imagesToSend);
 
         if (!Array.isArray(mergedRawRows) || mergedRawRows.length === 0) {
           throw new Error('لم يتم العثور على صفوف صالحة في الصورة');
