@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://ferhatlina526-cmyk.github.io/raqmana-app/sitemap.xml
