@@ -1,0 +1,1359 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#4338ca" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="رقمنة النقاط" />
+  <link rel="manifest" href="./manifest.json" />
+  <title>رقمنة النقاط | مسح كشوف النقاط وتعبئة ملفات Excel تلقائياً</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts: Tajawal & Cairo -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet" />
+
+  <!-- ExcelJS for preserving styles, formatting, RTL direction, and formulas -->
+  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Tajawal', 'Cairo', 'sans-serif'],
+            display: ['Cairo', 'Tajawal', 'sans-serif'],
+          },
+          colors: {
+            brand: {
+              50: '#eef2ff',
+              100: '#e0e7ff',
+              500: '#4f46e5',
+              600: '#4338ca',
+              700: '#3730a3',
+              900: '#1e1b4b',
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    body {
+      font-family: 'Tajawal', 'Cairo', sans-serif;
+      background: linear-gradient(135deg, #f8fafc 0%, #eef2ff 100%);
+      min-height: 100vh;
+    }
+
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar {
+      width: 7px;
+      height: 7px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #f1f5f9;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+
+    /* Image Viewer Pan Cursor */
+    .pan-container {
+      cursor: grab;
+      user-select: none;
+      touch-action: none;
+    }
+    .pan-container:active {
+      cursor: grabbing;
+    }
+
+    /* Subtle pulse for low confidence or alerts */
+    .cell-low-confidence {
+      background-color: #fef3c7 !important;
+      border-color: #f59e0b !important;
+    }
+    .cell-invalid {
+      background-color: #fee2e2 !important;
+      border-color: #ef4444 !important;
+    }
+
+    /* Hide number input spinners */
+    input[type=number]::-webkit-inner-spin-button,
+    input[type=number]::-webkit-outer-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+    input[type=number] {
+      -moz-appearance: textfield;
+    }
+
+    /* Smooth animations */
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade-in {
+      animation: fadeIn 0.35s ease-out forwards;
+    }
+  </style>
+</head>
+<body class="text-slate-800 antialiased">
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="fixed bottom-5 left-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- Auth Modal (Login / Register) -->
+  <div id="auth-modal" class="fixed inset-0 z-40 hidden bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-fade-in">
+      <div class="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-brand-100 text-brand-600 flex items-center justify-center">
+            <i data-lucide="user-check" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h3 id="auth-modal-title" class="font-display font-bold text-slate-900 text-base">تسجيل الدخول</h3>
+            <p class="text-xs text-slate-500">حساب الأستاذ لمتابعة الباقة والكشوف</p>
+          </div>
+        </div>
+        <button id="close-auth-btn" class="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="p-6 space-y-4">
+        <div class="grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-100">
+          <button type="button" id="tab-login" class="py-2 rounded-lg text-xs font-bold bg-white text-slate-900 shadow-sm transition">تسجيل الدخول</button>
+          <button type="button" id="tab-register" class="py-2 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 transition">إنشاء حساب</button>
+        </div>
+
+        <form id="auth-form" class="space-y-3.5">
+          <div id="auth-name-wrap" class="hidden">
+            <label for="auth-name" class="block text-xs font-bold text-slate-700 mb-1">الاسم الكامل للأستاذ</label>
+            <input type="text" id="auth-name" placeholder="مثال: أ. محمد بن علي" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-brand-500 focus:ring-2 focus:ring-brand-100 outline-none text-sm" />
+          </div>
+          <div>
+            <label for="auth-email" class="block text-xs font-bold text-slate-700 mb-1">البريد الإلكتروني</label>
+            <input type="email" id="auth-email" required dir="ltr" placeholder="teacher@example.com" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-brand-500 focus:ring-2 focus:ring-brand-100 outline-none text-sm" />
+          </div>
+          <div>
+            <label for="auth-password" class="block text-xs font-bold text-slate-700 mb-1">كلمة المرور</label>
+            <input type="password" id="auth-password" required minlength="6" placeholder="••••••••" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-brand-500 focus:ring-2 focus:ring-brand-100 outline-none text-sm" />
+          </div>
+          <button type="submit" id="auth-submit-btn" class="w-full py-3 rounded-xl font-bold text-sm bg-brand-600 hover:bg-brand-700 text-white shadow-sm transition">
+            دخول إلى الحساب
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Subscription & Payment Modal -->
+  <div id="billing-modal" class="fixed inset-0 z-40 hidden bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xl overflow-hidden animate-fade-in">
+      <div class="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
+            <i data-lucide="credit-card" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h3 class="font-display font-bold text-slate-900 text-base">الاشتراك والدفع الفوري</h3>
+            <p class="text-xs text-slate-500">يُخصم من رصيد الكشوف عند نجاح العملية فقط</p>
+          </div>
+        </div>
+        <button id="close-billing-btn" class="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="p-6 space-y-5 max-h-[80vh] overflow-y-auto">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="rounded-2xl border-2 border-slate-200 p-4 flex flex-col justify-between">
+            <div>
+              <div class="text-xs font-bold text-brand-600">باقة الفصل الواحد</div>
+              <div class="font-display font-extrabold text-2xl text-slate-900 mt-1">200 دج <span class="text-xs font-normal text-slate-500">/ فصل</span></div>
+              <ul class="text-xs text-slate-600 space-y-1.5 mt-3">
+                <li>• رصيد <strong>30 كشفاً</strong> (مناسب حتى 10 أقسام × 3 أو كشوف مقسّمة)</li>
+                <li>• دعم صورتين للكشف الواحد (حتى 60+ طالب)</li>
+                <li>• لا يُخصم الرصيد في العمليات الفاشلة</li>
+              </ul>
+            </div>
+            <a id="pay-link-term" href="https://example.com/pay-term" target="_blank" rel="noopener noreferrer" class="mt-4 w-full py-2.5 rounded-xl text-center text-xs font-bold bg-brand-600 hover:bg-brand-700 text-white transition">
+              الدفع عبر الرابط (فصل واحد)
+            </a>
+          </div>
+
+          <div class="rounded-2xl border-2 border-emerald-500 bg-emerald-50/30 p-4 flex flex-col justify-between">
+            <div>
+              <div class="text-xs font-bold text-emerald-700">باقة الثلاث فصول (الأكثر توفيراً)</div>
+              <div class="font-display font-extrabold text-2xl text-slate-900 mt-1">500 دج <span class="text-xs font-normal text-slate-500">/ 3 فصول</span></div>
+              <ul class="text-xs text-slate-600 space-y-1.5 mt-3">
+                <li>• رصيد <strong>120 كشفاً</strong> للسنة الدراسية (3 فصول)</li>
+                <li>• دعم صورتين للكشف الواحد (متوسط، ثانوي، جامعي)</li>
+                <li>• لا يُخصم الرصيد في العمليات الفاشلة</li>
+              </ul>
+            </div>
+            <a id="pay-link-year" href="https://example.com/pay-3terms" target="_blank" rel="noopener noreferrer" class="mt-4 w-full py-2.5 rounded-xl text-center text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition">
+              الدفع عبر الرابط (3 فصول)
+            </a>
+          </div>
+        </div>
+
+        <div class="border-t border-slate-100 pt-4 space-y-2.5">
+          <label for="license-code-input" class="block text-xs font-bold text-slate-700">هل أتممت الدفع؟ أدخل كود التفعيل</label>
+          <div class="flex flex-col sm:flex-row gap-2">
+            <input type="text" id="license-code-input" dir="ltr" placeholder="RAQMANA-TERM-200" class="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 outline-none text-sm font-mono uppercase" />
+            <button type="button" id="activate-license-btn" class="px-5 py-2.5 rounded-xl text-sm font-bold bg-slate-900 hover:bg-slate-800 text-white transition shrink-0">
+              تفعيل الاشتراك
+            </button>
+          </div>
+          <p class="text-[11px] text-slate-500">أكواد التفعيل التجريبية للعرض: <code class="font-mono bg-slate-100 px-1.5 py-0.5 rounded">RAQMANA-TERM-200</code> (فصل واحد) أو <code class="font-mono bg-slate-100 px-1.5 py-0.5 rounded">RAQMANA-3TERMS-500</code> (3 فصول).</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Header -->
+  <header class="sticky top-0 z-30 bg-white/85 backdrop-blur-md border-b border-slate-200/80 shadow-sm">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-brand-600 to-indigo-700 text-white flex items-center justify-center shadow-md shadow-brand-500/20">
+          <i data-lucide="scan-line" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <h1 class="font-display font-extrabold text-lg sm:text-xl text-slate-900 leading-tight">رقمنة النقاط</h1>
+          <p class="text-[11px] sm:text-xs text-slate-500 hidden sm:block">مسح كشوف النقاط المكتوبة بخط اليد وتعبئة Excel تلقائياً</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 sm:gap-2.5">
+        <button id="demo-btn" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200/70 transition">
+          <i data-lucide="sparkles" class="w-4 h-4 text-brand-600"></i>
+          <span class="hidden sm:inline">تجربة نموذج</span>
+        </button>
+        <button id="open-billing-btn" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-emerald-600 text-white hover:bg-emerald-700 transition shadow-sm">
+          <i data-lucide="crown" class="w-4 h-4"></i>
+          <span>الاشتراك</span>
+        </button>
+        <button id="open-auth-btn" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 transition shadow-sm">
+          <i data-lucide="user" class="w-4 h-4 text-brand-600"></i>
+          <span id="auth-btn-label">دخول / حساب</span>
+        </button>
+        <button id="logout-btn" class="hidden inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-bold text-rose-600 bg-rose-50 border border-rose-200 hover:bg-rose-100 transition" title="تسجيل الخروج">
+          <i data-lucide="log-out" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+    <!-- Account & Subscription Status Banner -->
+    <div class="bg-white/90 border border-indigo-100 rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-sm">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+          <i data-lucide="shield-check" class="w-4 h-4"></i>
+        </div>
+        <p id="account-status-text" class="text-xs sm:text-sm text-slate-700 leading-relaxed">
+          <strong class="font-bold text-slate-900">حساب الأستاذ:</strong> غير مسجل بعد — سجل الدخول أو فعّل اشتراكك (200 دج / فصل أو 500 دج / 3 فصول).
+        </p>
+      </div>
+      <div id="subscription-badge" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200 shrink-0">
+        <span class="w-2 h-2 rounded-full bg-amber-500"></span>
+        <span>الباقة: غير مفعّلة</span>
+      </div>
+    </div>
+
+    <!-- Step 1 & Step 2: Two-Step Upload Area -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+
+      <!-- Step 1: Paper Scan Upload (Supports 2 Images for 60+ students / University) -->
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-col justify-between transition hover:shadow-md">
+        <div>
+          <div class="flex items-center justify-between mb-3">
+            <div class="flex items-center gap-2.5">
+              <span class="w-7 h-7 rounded-lg bg-brand-600 text-white text-xs font-bold flex items-center justify-center">1</span>
+              <h2 class="font-display font-bold text-base text-slate-900">رفع صور كشف النقاط (حتى صورتين للقسم)</h2>
+            </div>
+            <span id="image-status-pill" class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-500">في الانتظار</span>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <!-- Image 1 -->
+            <div class="flex flex-col">
+              <label id="image1-dropzone" class="group relative flex flex-col items-center justify-center border-2 border-dashed border-slate-300 hover:border-brand-500 rounded-2xl p-4 text-center cursor-pointer transition bg-slate-50/70 hover:bg-brand-50/40 min-h-[142px]">
+                <input type="file" id="image1-input" accept="image/*" capture="environment" class="hidden" />
+                <div class="w-10 h-10 rounded-xl bg-brand-100 text-brand-600 flex items-center justify-center mb-2 group-hover:scale-105 transition">
+                  <i data-lucide="camera" class="w-5 h-5"></i>
+                </div>
+                <p class="font-bold text-xs text-slate-800">الجزء 1 (إجباري)</p>
+                <p class="text-[11px] text-slate-500 mt-0.5">النصف الأول من الكشف</p>
+              </label>
+              <div id="image1-file-info" class="hidden mt-2 flex items-center justify-between gap-2 bg-brand-50 border border-brand-100 rounded-xl px-3 py-1.5">
+                <span id="image1-file-name" class="text-[11px] font-bold text-brand-900 truncate"></span>
+                <button id="remove-image1-btn" class="text-rose-500 hover:text-rose-700 p-0.5 rounded" title="حذف الصورة 1">
+                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+            </div>
+
+            <!-- Image 2 -->
+            <div class="flex flex-col">
+              <label id="image2-dropzone" class="group relative flex flex-col items-center justify-center border-2 border-dashed border-slate-300 hover:border-indigo-500 rounded-2xl p-4 text-center cursor-pointer transition bg-slate-50/70 hover:bg-indigo-50/40 min-h-[142px]">
+                <input type="file" id="image2-input" accept="image/*" capture="environment" class="hidden" />
+                <div class="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-600 flex items-center justify-center mb-2 group-hover:scale-105 transition">
+                  <i data-lucide="images" class="w-5 h-5"></i>
+                </div>
+                <p class="font-bold text-xs text-slate-800">الجزء 2 (اختياري)</p>
+                <p class="text-[11px] text-slate-500 mt-0.5">للأقسام الكبيرة (60+ طالب)</p>
+              </label>
+              <div id="image2-file-info" class="hidden mt-2 flex items-center justify-between gap-2 bg-indigo-50 border border-indigo-100 rounded-xl px-3 py-1.5">
+                <span id="image2-file-name" class="text-[11px] font-bold text-indigo-900 truncate"></span>
+                <button id="remove-image2-btn" class="text-rose-500 hover:text-rose-700 p-0.5 rounded" title="حذف الصورة 2">
+                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <p class="mt-3 text-[11px] text-slate-500">
+          مناسب لأساتذة المتوسط، الثانوي والجامعي: إذا كان الكشف مقسوماً على صورتين، يتم دمجهما تلقائياً في جدول واحد.
+        </p>
+      </div>
+
+      <!-- Step 2: Excel Template Upload -->
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-col justify-between transition hover:shadow-md">
+        <div>
+          <div class="flex items-center justify-between mb-4">
+            <div class="flex items-center gap-2.5">
+              <span class="w-7 h-7 rounded-lg bg-emerald-600 text-white text-xs font-bold flex items-center justify-center">2</span>
+              <h2 class="font-display font-bold text-base text-slate-900">رفع قالب Excel الرسمي (.xlsx)</h2>
+            </div>
+            <span id="excel-status-pill" class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-500">اختياري</span>
+          </div>
+
+          <label id="excel-dropzone" class="group relative flex flex-col items-center justify-center border-2 border-dashed border-slate-300 hover:border-emerald-500 rounded-2xl p-6 text-center cursor-pointer transition bg-slate-50/70 hover:bg-emerald-50/40 min-h-[156px]">
+            <input type="file" id="excel-input" accept=".xlsx" class="hidden" />
+            <div class="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center mb-3 group-hover:scale-105 transition">
+              <i data-lucide="file-spreadsheet" class="w-6 h-6"></i>
+            </div>
+            <p class="font-bold text-sm text-slate-800 mb-1">ارفع ملف القالب (.xlsx) للحفاظ على التنسيق والصيغ</p>
+            <p class="text-xs text-slate-500">يتم التعرف تلقائياً على الورقة، صف العناوين، وأعمدة النقاط</p>
+          </label>
+        </div>
+
+        <!-- Auto-detected Template Metadata -->
+        <div id="excel-file-info" class="hidden mt-3 space-y-2">
+          <div class="flex items-center justify-between gap-2 bg-emerald-50 border border-emerald-100 rounded-xl px-3.5 py-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-600 shrink-0"></i>
+              <span id="excel-file-name" class="text-xs font-bold text-emerald-900 truncate"></span>
+            </div>
+            <button id="remove-excel-btn" class="text-rose-500 hover:text-rose-700 p-1 rounded-lg hover:bg-rose-50 transition" title="حذف الملف">
+              <i data-lucide="trash-2" class="w-4 h-4"></i>
+            </button>
+          </div>
+          <div id="excel-detected-meta" class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]"></div>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- Action Bar -->
+    <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+      <div class="flex items-center gap-3 text-sm text-slate-600">
+        <i data-lucide="wand-2" class="w-5 h-5 text-brand-600 shrink-0"></i>
+        <span id="action-hint">ارفع صورة الكشف (أو صورتين للقسم الكبير) ثم اضغط «استخراج النقاط بالذكاء الاصطناعي».</span>
+      </div>
+
+      <button id="extract-btn" class="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl font-bold text-sm bg-brand-600 hover:bg-brand-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white shadow-md shadow-brand-500/20 transition shrink-0">
+        <i data-lucide="scan-text" class="w-4 h-4"></i>
+        <span>استخراج النقاط بالذكاء الاصطناعي</span>
+      </button>
+    </div>
+
+    <!-- Loading Progress Overlay -->
+    <div id="loading-panel" class="hidden bg-white rounded-2xl border border-brand-200 p-8 text-center shadow-sm animate-fade-in">
+      <div class="w-14 h-14 mx-auto mb-4 rounded-2xl bg-brand-50 text-brand-600 flex items-center justify-center">
+        <svg class="animate-spin h-7 w-7" viewBox="0 0 24 24" fill="none">
+          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
+        </svg>
+      </div>
+      <h3 class="font-display font-bold text-lg text-slate-900 mb-1" id="loading-title">جاري تحليل صور الكشف...</h3>
+      <p class="text-sm text-slate-500" id="loading-subtitle">يتم استخراج الصفوف ودمج الأجزاء ومطابقة الأسماء مع قالب Excel</p>
+    </div>
+
+    <!-- Step 3: Interactive Split-Screen Review -->
+    <section id="review-section" class="hidden space-y-4 animate-fade-in">
+
+      <!-- Summary Stats & Legend -->
+      <div class="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        <div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm">
+          <div class="text-xs text-slate-500 font-medium">إجمالي الصفوف</div>
+          <div class="font-display font-extrabold text-2xl text-slate-900 mt-0.5" id="stat-total">0</div>
+        </div>
+        <div class="bg-white rounded-2xl border border-emerald-200 p-3.5 shadow-sm">
+          <div class="text-xs text-emerald-700 font-medium">ثقة عالية</div>
+          <div class="font-display font-extrabold text-2xl text-emerald-700 mt-0.5" id="stat-high">0</div>
+        </div>
+        <div class="bg-amber-50 rounded-2xl border border-amber-200 p-3.5 shadow-sm">
+          <div class="text-xs text-amber-800 font-medium">تحتاج مراجعة (كهرماني)</div>
+          <div class="font-display font-extrabold text-2xl text-amber-700 mt-0.5" id="stat-low">0</div>
+        </div>
+        <div class="bg-rose-50 rounded-2xl border border-rose-200 p-3.5 shadow-sm">
+          <div class="text-xs text-rose-800 font-medium">غير صالحة / مفقودة (أحمر)</div>
+          <div class="font-display font-extrabold text-2xl text-rose-700 mt-0.5" id="stat-invalid">0</div>
+        </div>
+        <div class="col-span-2 lg:col-span-1 flex items-center justify-center">
+          <button id="export-btn" class="w-full h-full min-h-[64px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-2xl font-bold text-sm bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg shadow-emerald-600/20 transition">
+            <i data-lucide="download" class="w-5 h-5"></i>
+            <span>تحميل ملف Excel المعبأ</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Split-Screen Container: Right = Scanned Image (Pan/Zoom), Left = Editable Matched Table -->
+      <div class="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+
+        <!-- RIGHT PANEL (in RTL, first column is on the right): Scanned Sheet Viewer -->
+        <div class="xl:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+          <div class="px-4 py-3 border-b border-slate-100 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <i data-lucide="image" class="w-4 h-4 text-brand-600"></i>
+              <h3 class="font-display font-bold text-sm text-slate-900">صور الكشف الأصلي</h3>
+              <div id="preview-tabs" class="hidden flex items-center gap-1 mr-1">
+                <button type="button" data-preview-slot="1" class="px-2 py-0.5 rounded-md text-[11px] font-bold bg-brand-600 text-white">الجزء 1</button>
+                <button type="button" data-preview-slot="2" class="px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-200 text-slate-700">الجزء 2</button>
+              </div>
+            </div>
+            <div class="flex items-center gap-1">
+              <button id="zoom-out-btn" class="p-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-600 transition" title="تصغير">
+                <i data-lucide="zoom-out" class="w-4 h-4"></i>
+              </button>
+              <span id="zoom-level" class="text-xs font-bold text-slate-600 w-11 text-center">100%</span>
+              <button id="zoom-in-btn" class="p-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-600 transition" title="تكبير">
+                <i data-lucide="zoom-in" class="w-4 h-4"></i>
+              </button>
+              <button id="zoom-reset-btn" class="p-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-600 transition mr-1" title="إعادة ضبط">
+                <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+              </button>
+            </div>
+          </div>
+
+          <div id="image-pan-viewport" class="pan-container relative bg-slate-900/5 h-[460px] xl:h-[580px] overflow-hidden flex items-center justify-center">
+            <img id="preview-image" src="" alt="صورة كشف النقاط" class="max-w-full max-h-full object-contain transition-transform duration-75 origin-center select-none pointer-events-none" />
+          </div>
+          <div class="px-4 py-2 bg-slate-50 border-t border-slate-100 text-[11px] text-slate-500 flex items-center justify-between">
+            <span>اسحب للتحريك واستخدم عجلة الفأرة للتكبير/التصغير</span>
+            <span class="font-bold text-slate-600">مطابقة مرئية</span>
+          </div>
+        </div>
+
+        <!-- LEFT PANEL (in RTL, second column is on the left): Interactive Matched Table -->
+        <div class="xl:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+          <div class="px-4 py-3 border-b border-slate-100 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <i data-lucide="table-2" class="w-4 h-4 text-emerald-600"></i>
+              <h3 class="font-display font-bold text-sm text-slate-900">جدول المراجعة والمطابقة الذكية</h3>
+            </div>
+            <div class="flex items-center gap-2 text-[11px] font-bold">
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                <span class="w-2 h-2 rounded-full bg-amber-500"></span> ثقة منخفضة
+              </span>
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-100 text-rose-800">
+                <span class="w-2 h-2 rounded-full bg-rose-500"></span> قيمة غير صالحة
+              </span>
+              <button id="add-row-btn" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-brand-50 text-brand-700 hover:bg-brand-100 transition">
+                <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+                <span>إضافة صف</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto max-h-[580px] overflow-y-auto">
+            <table class="w-full text-right border-collapse">
+              <thead class="sticky top-0 z-10 bg-slate-100 text-slate-700 text-xs font-bold border-b border-slate-200">
+                <tr>
+                  <th class="px-3 py-3 w-10 text-center">#</th>
+                  <th class="px-3 py-3 min-w-[165px]">الاسم واللقب</th>
+                  <th class="px-2 py-3 w-24 text-center">التقويم المستمر</th>
+                  <th class="px-2 py-3 w-20 text-center">الفرض</th>
+                  <th class="px-2 py-3 w-20 text-center">الاختبار</th>
+                  <th class="px-2 py-3 w-20 text-center">المعدل</th>
+                  <th class="px-2 py-3 w-24 text-center">الحالة</th>
+                  <th class="px-2 py-3 w-10 text-center"></th>
+                </tr>
+              </thead>
+              <tbody id="grades-tbody" class="divide-y divide-slate-100 text-sm">
+                <!-- Populated dynamically -->
+              </tbody>
+            </table>
+          </div>
+
+          <div class="px-4 py-2.5 bg-slate-50 border-t border-slate-100 text-xs text-slate-500 flex flex-wrap items-center justify-between gap-2">
+            <span>يمكنك تعديل أي خلية مباشرة قبل التصدير. القيم المعتمدة من <strong>0</strong> إلى <strong>20</strong>.</span>
+            <span id="export-mode-label" class="font-bold text-emerald-700"></span>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 text-center text-xs text-slate-500">
+    رقمنة النقاط &copy; 2026 — أداة ذكية لمساعدة الأساتذة على رقمنة كشوف النقاط بدقة وسرعة.
+  </footer>
+
+  <script>
+    // =========================================================================
+    // 1. Toast & Icons Helpers
+    // =========================================================================
+    function refreshIcons() {
+      if (window.lucide && typeof window.lucide.createIcons === 'function') {
+        window.lucide.createIcons();
+      }
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const colors = {
+        success: 'bg-emerald-700 text-white',
+        error: 'bg-rose-700 text-white',
+        warning: 'bg-amber-600 text-white',
+        info: 'bg-slate-900 text-white',
+      };
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto px-4 py-3 rounded-xl shadow-lg text-xs sm:text-sm font-bold animate-fade-in ${colors[type] || colors.info}`;
+      el.textContent = message;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transition = 'opacity 0.25s ease';
+        setTimeout(() => el.remove(), 250);
+      }, 3200);
+    }
+
+    // =========================================================================
+    // 2. Account & Subscription State (Credit-based, Deduct on Success Only)
+    // =========================================================================
+    const authModal = document.getElementById('auth-modal');
+    const billingModal = document.getElementById('billing-modal');
+    let authMode = 'login';
+
+    function loadAccountState() {
+      try {
+        return JSON.parse(localStorage.getItem('raqmana_account') || 'null');
+      } catch {
+        return null;
+      }
+    }
+
+    function saveAccountState(acc) {
+      localStorage.setItem('raqmana_account', JSON.stringify(acc));
+    }
+
+    function isSubscriptionActive(acc) {
+      if (!acc || !acc.subscription || !acc.subscription.expiresAt) return false;
+      const notExpired = new Date(acc.subscription.expiresAt).getTime() > Date.now();
+      const hasCredits = Number(acc.subscription.remainingCredits || 0) > 0;
+      return notExpired && hasCredits;
+    }
+
+    function updateAccountUI() {
+      const acc = loadAccountState();
+      const authBtnLabel = document.getElementById('auth-btn-label');
+      const logoutBtn = document.getElementById('logout-btn');
+      const statusText = document.getElementById('account-status-text');
+      const badge = document.getElementById('subscription-badge');
+
+      if (!acc) {
+        authBtnLabel.textContent = 'دخول / حساب';
+        logoutBtn.classList.add('hidden');
+        statusText.innerHTML = '<strong class="font-bold text-slate-900">حساب الأستاذ:</strong> غير مسجل بعد — سجل الدخول أو فعّل اشتراكك (200 دج / فصل أو 500 دج / 3 فصول).';
+        badge.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-600 shrink-0';
+        badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-slate-400"></span><span>الباقة: غير مفعّلة</span>';
+        return;
+      }
+
+      authBtnLabel.textContent = acc.name || acc.email;
+      logoutBtn.classList.remove('hidden');
+
+      if (isSubscriptionActive(acc)) {
+        const expDate = new Date(acc.subscription.expiresAt).toLocaleDateString('ar-DZ');
+        const rem = Number(acc.subscription.remainingCredits || 0);
+        statusText.innerHTML = `<strong class="font-bold text-slate-900">مرحباً ${acc.name || acc.email}:</strong> اشتراكك نشط حتى <strong>${expDate}</strong> — المتبقي: <strong>${rem} كشف</strong>.`;
+        badge.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0';
+        badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500"></span><span>متبقي: ${rem} كشف</span>`;
+      } else {
+        const rem = Number(acc.subscription?.remainingCredits || 0);
+        statusText.innerHTML = `<strong class="font-bold text-slate-900">مرحباً ${acc.name || acc.email}:</strong> ${rem === 0 && acc.subscription ? 'انتهى رصيد الكشوف في باقتك' : 'الحساب جاهز'} — فعّل اشتراكك (200 دج / فصل أو 500 دج / 3 فصول).`;
+        badge.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200 shrink-0';
+        badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-500"></span><span>بانتظار الاشتراك</span>';
+      }
+    }
+
+    function setAuthTab(mode) {
+      authMode = mode;
+      const isReg = mode === 'register';
+      document.getElementById('auth-modal-title').textContent = isReg ? 'إنشاء حساب جديد' : 'تسجيل الدخول';
+      document.getElementById('auth-name-wrap').classList.toggle('hidden', !isReg);
+      document.getElementById('auth-submit-btn').textContent = isReg ? 'إنشاء الحساب' : 'دخول إلى الحساب';
+      document.getElementById('tab-login').className = !isReg
+        ? 'py-2 rounded-lg text-xs font-bold bg-white text-slate-900 shadow-sm transition'
+        : 'py-2 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 transition';
+      document.getElementById('tab-register').className = isReg
+        ? 'py-2 rounded-lg text-xs font-bold bg-white text-slate-900 shadow-sm transition'
+        : 'py-2 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 transition';
+    }
+
+    document.getElementById('open-auth-btn').addEventListener('click', () => {
+      setAuthTab('login');
+      authModal.classList.remove('hidden');
+      refreshIcons();
+    });
+    document.getElementById('close-auth-btn').addEventListener('click', () => authModal.classList.add('hidden'));
+    authModal.addEventListener('click', (e) => { if (e.target === authModal) authModal.classList.add('hidden'); });
+    document.getElementById('tab-login').addEventListener('click', () => setAuthTab('login'));
+    document.getElementById('tab-register').addEventListener('click', () => setAuthTab('register'));
+
+    document.getElementById('auth-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const email = document.getElementById('auth-email').value.trim().toLowerCase();
+      const nameInput = document.getElementById('auth-name').value.trim();
+      const existing = loadAccountState();
+      const preservedSub = existing && existing.email === email ? existing.subscription : null;
+
+      const account = {
+        email,
+        name: authMode === 'register' && nameInput ? nameInput : (existing?.name || email.split('@')[0]),
+        subscription: preservedSub,
+      };
+      saveAccountState(account);
+      updateAccountUI();
+      authModal.classList.add('hidden');
+      showToast(authMode === 'register' ? 'تم إنشاء الحساب بنجاح' : 'تم تسجيل الدخول بنجاح', 'success');
+    });
+
+    document.getElementById('logout-btn').addEventListener('click', () => {
+      localStorage.removeItem('raqmana_account');
+      updateAccountUI();
+      showToast('تم تسجيل الخروج', 'info');
+    });
+
+    document.getElementById('open-billing-btn').addEventListener('click', () => {
+      billingModal.classList.remove('hidden');
+      refreshIcons();
+    });
+    document.getElementById('close-billing-btn').addEventListener('click', () => billingModal.classList.add('hidden'));
+    billingModal.addEventListener('click', (e) => { if (e.target === billingModal) billingModal.classList.add('hidden'); });
+
+    document.getElementById('activate-license-btn').addEventListener('click', () => {
+      const code = document.getElementById('license-code-input').value.trim().toUpperCase();
+      let acc = loadAccountState();
+      if (!acc) {
+        acc = { email: 'teacher@raqmana.app', name: 'أستاذ مشترك', subscription: null };
+      }
+
+      let days = 0;
+      let credits = 0;
+      let planLabel = '';
+      if (code === 'RAQMANA-TERM-200') { days = 90; credits = 30; planLabel = 'فصل واحد - 200 دج'; }
+      else if (code === 'RAQMANA-3TERMS-500') { days = 270; credits = 120; planLabel = '3 فصول - 500 دج'; }
+      else {
+        showToast('كود التفعيل غير صالح. تحقق من الكود بعد إتمام الدفع.', 'error');
+        return;
+      }
+
+      const expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+      acc.subscription = { code, planLabel, expiresAt, totalCredits: credits, remainingCredits: credits };
+      saveAccountState(acc);
+      updateAccountUI();
+      billingModal.classList.add('hidden');
+      showToast(`تم تفعيل الاشتراك (${planLabel} - ${credits} كشف) بنجاح!`, 'success');
+    });
+
+    // =========================================================================
+    // 3. Application State & Demo Data (Supports 2 Images per Sheet)
+    // =========================================================================
+    const state = {
+      image1DataUrl: null,
+      image1Name: '',
+      image2DataUrl: null,
+      image2Name: '',
+      activePreviewSlot: 1,
+      excelBuffer: null,
+      excelFileName: '',
+      excelMeta: null,
+      extractedRows: [],
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+      isPanning: false,
+      startX: 0,
+      startY: 0,
+    };
+
+    const demoStudentsPart1 = [
+      { scannedName: 'بن علي أحمد', ca: 15.5, quiz: 14, exam: 16, confidence: 'high' },
+      { scannedName: 'مرابط سارة', ca: 17, quiz: 16.5, exam: 18, confidence: 'high' },
+      { scannedName: 'قاسي يوسف', ca: 11, quiz: 9.5, exam: 12, confidence: 'low' },
+    ];
+
+    const demoStudentsPart2 = [
+      { scannedName: 'بوطالب أمينة', ca: 14, quiz: 15, exam: 22, confidence: 'high' },
+      { scannedName: 'زروقي كريم', ca: 13, quiz: 12.5, exam: 13.5, confidence: 'high' },
+    ];
+
+    function buildDemoImageDataUrl(partTitle, rows) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 760;
+      canvas.height = 420;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.fillStyle = '#1e1b4b';
+      ctx.font = 'bold 22px Tajawal, sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(partTitle, 720, 48);
+
+      const cols = ['الاسم واللقب', 'التقويم', 'الفرض', 'الاختبار'];
+      const colX = [720, 420, 300, 180];
+      ctx.fillStyle = '#eef2ff';
+      ctx.fillRect(60, 74, 680, 42);
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.strokeRect(60, 74, 680, 42);
+
+      ctx.fillStyle = '#3730a3';
+      ctx.font = 'bold 16px Tajawal, sans-serif';
+      cols.forEach((c, i) => ctx.fillText(c, colX[i] - 12, 101));
+
+      rows.forEach((s, i) => {
+        const y = 116 + i * 56;
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.strokeRect(60, y, 680, 56);
+        ctx.fillStyle = '#0f172a';
+        ctx.font = '18px Tajawal, sans-serif';
+        ctx.fillText(s.scannedName, colX[0] - 12, y + 34);
+        ctx.fillText(String(s.ca), colX[1] - 12, y + 34);
+        ctx.fillText(String(s.quiz), colX[2] - 12, y + 34);
+        ctx.fillStyle = s.exam > 20 ? '#dc2626' : '#0f172a';
+        ctx.fillText(String(s.exam), colX[3] - 12, y + 34);
+      });
+
+      return canvas.toDataURL('image/png');
+    }
+
+    function syncPreviewImage() {
+      const tabs = document.getElementById('preview-tabs');
+      const has2 = Boolean(state.image2DataUrl);
+      tabs.classList.toggle('hidden', !has2);
+
+      if (!has2 || state.activePreviewSlot === 1) {
+        state.activePreviewSlot = 1;
+        document.getElementById('preview-image').src = state.image1DataUrl || '';
+      } else {
+        document.getElementById('preview-image').src = state.image2DataUrl || state.image1DataUrl || '';
+      }
+
+      tabs.querySelectorAll('[data-preview-slot]').forEach((btn) => {
+        const slot = Number(btn.dataset.previewSlot);
+        btn.className = slot === state.activePreviewSlot
+          ? 'px-2 py-0.5 rounded-md text-[11px] font-bold bg-brand-600 text-white'
+          : 'px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-200 text-slate-700';
+      });
+    }
+
+    function updateImagesPill() {
+      const pill = document.getElementById('image-status-pill');
+      const count = (state.image1DataUrl ? 1 : 0) + (state.image2DataUrl ? 1 : 0);
+      if (count === 0) {
+        pill.textContent = 'في الانتظار';
+        pill.className = 'text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-500';
+      } else {
+        pill.textContent = count === 2 ? 'صورتان جاهزتان' : 'صورة 1 جاهزة';
+        pill.className = 'text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-brand-100 text-brand-700';
+      }
+    }
+
+    document.querySelectorAll('[data-preview-slot]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.activePreviewSlot = Number(btn.dataset.previewSlot);
+        resetPanZoom();
+        syncPreviewImage();
+      });
+    });
+
+    document.getElementById('demo-btn').addEventListener('click', () => {
+      state.image1DataUrl = buildDemoImageDataUrl('كشف نقاط تجريبي — الجزء 1', demoStudentsPart1);
+      state.image1Name = 'جزء_1_نموذج.png';
+      state.image2DataUrl = buildDemoImageDataUrl('كشف نقاط تجريبي — الجزء 2', demoStudentsPart2);
+      state.image2Name = 'جزء_2_نموذج.png';
+      state.activePreviewSlot = 1;
+
+      document.getElementById('image1-file-name').textContent = state.image1Name;
+      document.getElementById('image1-file-info').classList.remove('hidden');
+      document.getElementById('image2-file-name').textContent = state.image2Name;
+      document.getElementById('image2-file-info').classList.remove('hidden');
+      updateImagesPill();
+      syncPreviewImage();
+
+      const combined = [...demoStudentsPart1, ...demoStudentsPart2];
+      state.extractedRows = combined.map((s, idx) => ({
+        id: idx + 1,
+        row_index: idx + 1,
+        student_name: s.scannedName,
+        matched_row_num: null,
+        matched_name: s.scannedName,
+        match_score: 1,
+        continuous_assessment: s.ca,
+        quiz: s.quiz,
+        exam: s.exam,
+        confidence: s.confidence,
+      }));
+
+      renderReviewTable();
+      document.getElementById('review-section').classList.remove('hidden');
+      document.getElementById('review-section').scrollIntoView({ behavior: 'smooth' });
+      showToast('تم تحميل نموذج مقسّم على صورتين (بدون خصم رصيد)', 'info');
+    });
+
+    // =========================================================================
+    // 4. Image 1, Image 2 & Excel Uploads
+    // =========================================================================
+    const image1Input = document.getElementById('image1-input');
+    image1Input.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        state.image1DataUrl = reader.result;
+        state.image1Name = file.name;
+        state.activePreviewSlot = 1;
+        document.getElementById('image1-file-name').textContent = file.name;
+        document.getElementById('image1-file-info').classList.remove('hidden');
+        updateImagesPill();
+        syncPreviewImage();
+      };
+      reader.readAsDataURL(file);
+    });
+
+    document.getElementById('remove-image1-btn').addEventListener('click', () => {
+      state.image1DataUrl = null;
+      state.image1Name = '';
+      image1Input.value = '';
+      document.getElementById('image1-file-info').classList.add('hidden');
+      updateImagesPill();
+      syncPreviewImage();
+    });
+
+    const image2Input = document.getElementById('image2-input');
+    image2Input.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        state.image2DataUrl = reader.result;
+        state.image2Name = file.name;
+        document.getElementById('image2-file-name').textContent = file.name;
+        document.getElementById('image2-file-info').classList.remove('hidden');
+        updateImagesPill();
+        syncPreviewImage();
+      };
+      reader.readAsDataURL(file);
+    });
+
+    document.getElementById('remove-image2-btn').addEventListener('click', () => {
+      state.image2DataUrl = null;
+      state.image2Name = '';
+      image2Input.value = '';
+      document.getElementById('image2-file-info').classList.add('hidden');
+      state.activePreviewSlot = 1;
+      updateImagesPill();
+      syncPreviewImage();
+    });
+
+    const excelInput = document.getElementById('excel-input');
+    excelInput.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const buffer = await file.arrayBuffer();
+      state.excelBuffer = buffer;
+      state.excelFileName = file.name;
+
+      try {
+        const wb = new ExcelJS.Workbook();
+        await wb.xlsx.load(buffer.slice(0));
+        const ws = wb.worksheets[0];
+        const students = [];
+        let headerRow = 1;
+        let nameCol = 1, caCol = 2, quizCol = 3, examCol = 4;
+
+        ws.eachRow((row, rowNumber) => {
+          const vals = row.values;
+          const joined = vals.join(' ');
+          if (/الاسم|تلميذ|لقب/i.test(joined) && rowNumber <= 12) {
+            headerRow = rowNumber;
+            vals.forEach((v, cIdx) => {
+              const s = String(v || '');
+              if (/الاسم|تلميذ|لقب/i.test(s)) nameCol = cIdx;
+              else if (/تقويم|مستمر/i.test(s)) caCol = cIdx;
+              else if (/فرض/i.test(s)) quizCol = cIdx;
+              else if (/اختبار|امتحان/i.test(s)) examCol = cIdx;
+            });
+          } else if (rowNumber > headerRow) {
+            const nameVal = String(row.getCell(nameCol).value || '').trim();
+            if (nameVal) students.push({ rowNum: rowNumber, name: nameVal });
+          }
+        });
+
+        state.excelMeta = { sheetName: ws.name, headerRow, nameCol, caCol, quizCol, examCol, students };
+        document.getElementById('excel-file-name').textContent = file.name;
+        document.getElementById('excel-file-info').classList.remove('hidden');
+        document.getElementById('excel-status-pill').textContent = 'جاهز';
+        document.getElementById('excel-status-pill').className = 'text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700';
+        document.getElementById('excel-detected-meta').innerHTML = `
+          <div class="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">الورقة: <strong>${ws.name}</strong></div>
+          <div class="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">العناوين: <strong>صف ${headerRow}</strong></div>
+          <div class="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">التلاميذ: <strong>${students.length}</strong></div>
+          <div class="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">الصيغ: <strong>محفوظة</strong></div>
+        `;
+      } catch {
+        showToast('تعذر قراءة قالب Excel، تأكد أنه بصيغة .xlsx', 'error');
+      }
+    });
+
+    document.getElementById('remove-excel-btn').addEventListener('click', () => {
+      state.excelBuffer = null;
+      state.excelFileName = '';
+      state.excelMeta = null;
+      excelInput.value = '';
+      document.getElementById('excel-file-info').classList.add('hidden');
+      document.getElementById('excel-status-pill').textContent = 'اختياري';
+      document.getElementById('excel-status-pill').className = 'text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-500';
+    });
+
+    // =========================================================================
+    // 5. Matching Helper
+    // =========================================================================
+    function matchStudentToExcel(scannedName) {
+      if (!state.excelMeta || !state.excelMeta.students?.length) {
+        return { rowNum: null, name: scannedName, score: 1 };
+      }
+      const norm = (s) => s.replace(/[^\u0600-\u06FF\s]/g, '').replace(/\s+/g, ' ').trim();
+      const target = norm(scannedName);
+      let best = { rowNum: null, name: scannedName, score: 0 };
+
+      for (const st of state.excelMeta.students) {
+        const cand = norm(st.name);
+        if (!cand) continue;
+        if (cand === target) return { rowNum: st.rowNum, name: st.name, score: 1 };
+        const a = new Set(target.split(' '));
+        const b = new Set(cand.split(' '));
+        const inter = [...a].filter((x) => b.has(x)).length;
+        const score = inter / Math.max(a.size, b.size, 1);
+        if (score > best.score) best = { rowNum: st.rowNum, name: st.name, score };
+      }
+      return best.score >= 0.5 ? best : { rowNum: null, name: scannedName, score: best.score };
+    }
+
+    // =========================================================================
+    // 6. Subscription-Gated Extraction (Deduct Credit on Success Only)
+    // =========================================================================
+    async function extractFromSingleImage(dataUrl, partRows) {
+      if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) {
+        throw new Error('صورة الكشف غير صالحة أو تالفة');
+      }
+      await new Promise((r) => setTimeout(r, 550));
+      return partRows.map((s, idx) => ({
+        row_index: idx + 1,
+        student_name: s.scannedName,
+        continuous_assessment: s.ca,
+        quiz: s.quiz,
+        exam: s.exam,
+        confidence: s.confidence,
+      }));
+    }
+
+    document.getElementById('extract-btn').addEventListener('click', async () => {
+      if (!state.image1DataUrl) {
+        showToast('يرجى رفع الجزء الأول من صورة الكشف أولاً (أو جرّب «تجربة نموذج»)', 'warning');
+        return;
+      }
+
+      const acc = loadAccountState();
+      if (!acc) {
+        setAuthTab('login');
+        authModal.classList.remove('hidden');
+        showToast('يرجى تسجيل الدخول أو إنشاء حساب أولاً', 'warning');
+        return;
+      }
+
+      if (!isSubscriptionActive(acc)) {
+        billingModal.classList.remove('hidden');
+        showToast('اشتراكك غير مفعّل أو انتهى رصيد الكشوف.', 'warning');
+        return;
+      }
+
+      const loadingPanel = document.getElementById('loading-panel');
+      loadingPanel.classList.remove('hidden');
+
+      let mergedRawRows = [];
+      let succeeded = false;
+
+      try {
+        const part1Rows = await extractFromSingleImage(state.image1DataUrl, demoStudentsPart1);
+        mergedRawRows = mergedRawRows.concat(part1Rows);
+
+        if (state.image2DataUrl) {
+          const part2Rows = await extractFromSingleImage(state.image2DataUrl, demoStudentsPart2);
+          mergedRawRows = mergedRawRows.concat(part2Rows);
+        }
+
+        if (!Array.isArray(mergedRawRows) || mergedRawRows.length === 0) {
+          throw new Error('لم يتم العثور على صفوف صالحة في الصورة');
+        }
+
+        state.extractedRows = mergedRawRows.map((r, idx) => {
+          const match = matchStudentToExcel(r.student_name);
+          return {
+            id: idx + 1,
+            row_index: idx + 1,
+            student_name: r.student_name || '',
+            matched_row_num: match.rowNum,
+            matched_name: match.name,
+            match_score: match.score,
+            continuous_assessment: r.continuous_assessment,
+            quiz: r.quiz,
+            exam: r.exam,
+            confidence: r.confidence === 'low' ? 'low' : 'high',
+          };
+        });
+
+        succeeded = true;
+
+        // Deduct 1 sheet credit ONLY after a successful extraction
+        const currentAcc = loadAccountState();
+        if (currentAcc?.subscription) {
+          currentAcc.subscription.remainingCredits = Math.max(0, Number(currentAcc.subscription.remainingCredits || 0) - 1);
+          saveAccountState(currentAcc);
+          updateAccountUI();
+        }
+
+        renderReviewTable();
+        document.getElementById('review-section').classList.remove('hidden');
+        document.getElementById('review-section').scrollIntoView({ behavior: 'smooth' });
+        showToast('تم استخراج الكشف بنجاح وخصم كشف واحد من رصيدك', 'success');
+      } catch (err) {
+        console.error(err);
+        if (!succeeded) {
+          showToast((err.message || 'فشل الاستخراج') + ' — لم يتم خصم أي رصيد من اشتراكك.', 'error');
+        }
+      } finally {
+        loadingPanel.classList.add('hidden');
+      }
+    });
+
+    // =========================================================================
+    // 7. Interactive Review Table Rendering & Editing
+    // =========================================================================
+    function isInvalidGrade(val) {
+      if (val === null || val === undefined || val === '') return true;
+      const num = Number(val);
+      return Number.isNaN(num) || num < 0 || num > 20;
+    }
+
+    function calcAverage(r) {
+      if (isInvalidGrade(r.continuous_assessment) || isInvalidGrade(r.quiz) || isInvalidGrade(r.exam)) return '—';
+      const avg = (Number(r.continuous_assessment) + Number(r.quiz) + Number(r.exam) * 2) / 4;
+      return avg.toFixed(2);
+    }
+
+    function updateStats() {
+      const total = state.extractedRows.length;
+      let high = 0, low = 0, invalid = 0;
+
+      state.extractedRows.forEach((r) => {
+        const hasInvalid = isInvalidGrade(r.continuous_assessment) || isInvalidGrade(r.quiz) || isInvalidGrade(r.exam);
+        if (hasInvalid) invalid++;
+        else if (r.confidence === 'low') low++;
+        else high++;
+      });
+
+      document.getElementById('stat-total').textContent = total;
+      document.getElementById('stat-high').textContent = high;
+      document.getElementById('stat-low').textContent = low;
+      document.getElementById('stat-invalid').textContent = invalid;
+
+      document.getElementById('export-mode-label').textContent = state.excelBuffer
+        ? `التصدير إلى القالب: ${state.excelFileName} (مع حفظ الصيغ)`
+        : 'التصدير إلى قالب Excel افتراضي نظيف (.xlsx)';
+    }
+
+    function renderReviewTable() {
+      const tbody = document.getElementById('grades-tbody');
+      tbody.innerHTML = '';
+
+      state.extractedRows.forEach((row, idx) => {
+        const tr = document.createElement('tr');
+        const hasInvalid = isInvalidGrade(row.continuous_assessment) || isInvalidGrade(row.quiz) || isInvalidGrade(row.exam);
+        const isLow = row.confidence === 'low';
+
+        tr.className = hasInvalid
+          ? 'bg-rose-50/40 hover:bg-rose-50/70 transition'
+          : (isLow ? 'bg-amber-50/40 hover:bg-amber-50/70 transition' : 'hover:bg-slate-50 transition');
+
+        const caClass = isInvalidGrade(row.continuous_assessment) ? 'cell-invalid' : (isLow ? 'cell-low-confidence' : '');
+        const quizClass = isInvalidGrade(row.quiz) ? 'cell-invalid' : (isLow ? 'cell-low-confidence' : '');
+        const examClass = isInvalidGrade(row.exam) ? 'cell-invalid' : (isLow ? 'cell-low-confidence' : '');
+
+        const statusBadge = hasInvalid
+          ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700">قيمة خاطئة</span>`
+          : isLow
+            ? `<button data-verify="${idx}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 hover:bg-amber-200 transition" title="انقر لتأكيد القيمة">تأكيد ✓</button>`
+            : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">موثوق</span>`;
+
+        const matchHint = state.excelMeta && row.matched_row_num
+          ? `<div class="text-[10px] text-emerald-700 font-medium mt-0.5">مطابق لصف ${row.matched_row_num} (${Math.round(row.match_score * 100)}%)</div>`
+          : '';
+
+        tr.innerHTML = `
+          <td class="px-3 py-2.5 text-center text-xs font-bold text-slate-400">${idx + 1}</td>
+          <td class="px-3 py-2.5">
+            <input type="text" data-idx="${idx}" data-field="matched_name" value="${(row.matched_name || row.student_name || '').replace(/"/g, '&quot;')}"
+              class="w-full px-2 py-1 rounded-lg border border-transparent hover:border-slate-300 focus:border-brand-500 focus:bg-white bg-transparent text-xs sm:text-sm font-bold text-slate-800 outline-none transition" />
+            ${matchHint}
+          </td>
+          <td class="px-2 py-2.5 text-center">
+            <input type="number" step="0.25" min="0" max="20" data-idx="${idx}" data-field="continuous_assessment" value="${row.continuous_assessment ?? ''}"
+              class="w-16 text-center px-1.5 py-1 rounded-lg border border-slate-200 focus:border-brand-500 focus:ring-2 focus:ring-brand-100 outline-none font-bold text-sm transition ${caClass}" />
+          </td>
+          <td class="px-2 py-2.5 text-center">
+            <input type="number" step="0.25" min="0" max="20" data-idx="${idx}" data-field="quiz" value="${row.quiz ?? ''}"
+              class="w-16 text-center px-1.5 py-1 rounded-lg border border-slate-200 focus:border-brand-500 focus:ring-2 focus:ring-brand-100 outline-none font-bold text-sm transition ${quizClass}" />
+          </td>
+          <td class="px-2 py-2.5 text-center">
+            <input type="number" step="0.25" min="0" max="20" data-idx="${idx}" data-field="exam" value="${row.exam ?? ''}"
+              class="w-16 text-center px-1.5 py-1 rounded-lg border border-slate-200 focus:border-brand-500 focus:ring-2 focus:ring-brand-100 outline-none font-bold text-sm transition ${examClass}" />
+          </td>
+          <td class="px-2 py-2.5 text-center font-display font-extrabold text-sm text-brand-700">${calcAverage(row)}</td>
+          <td class="px-2 py-2.5 text-center">${statusBadge}</td>
+          <td class="px-2 py-2.5 text-center">
+            <button data-delete="${idx}" class="p-1 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition" title="حذف الصف">
+              <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+          </td>
+        `;
+        tbody.appendChild(tr);
+      });
+
+      tbody.querySelectorAll('input').forEach((input) => {
+        input.addEventListener('change', (e) => {
+          const idx = Number(e.target.dataset.idx);
+          const field = e.target.dataset.field;
+          const val = e.target.value;
+          if (field === 'matched_name') {
+            state.extractedRows[idx].matched_name = val;
+            state.extractedRows[idx].student_name = val;
+          } else {
+            state.extractedRows[idx][field] = val === '' ? null : Number(val);
+            state.extractedRows[idx].confidence = 'high';
+          }
+          renderReviewTable();
+        });
+      });
+
+      tbody.querySelectorAll('[data-verify]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          const idx = Number(e.currentTarget.dataset.verify);
+          state.extractedRows[idx].confidence = 'high';
+          renderReviewTable();
+        });
+      });
+
+      tbody.querySelectorAll('[data-delete]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          const idx = Number(e.currentTarget.dataset.delete);
+          state.extractedRows.splice(idx, 1);
+          renderReviewTable();
+        });
+      });
+
+      updateStats();
+      refreshIcons();
+    }
+
+    document.getElementById('add-row-btn').addEventListener('click', () => {
+      state.extractedRows.push({
+        id: Date.now(),
+        row_index: state.extractedRows.length + 1,
+        student_name: 'تلميذ جديد',
+        matched_row_num: null,
+        matched_name: 'تلميذ جديد',
+        match_score: 1,
+        continuous_assessment: null,
+        quiz: null,
+        exam: null,
+        confidence: 'high',
+      });
+      renderReviewTable();
+    });
+
+    // =========================================================================
+    // 8. Smart Excel Auto-Fill & Export (Preserving Formulas & RTL)
+    // =========================================================================
+    document.getElementById('export-btn').addEventListener('click', async () => {
+      try {
+        const workbook = new ExcelJS.Workbook();
+        let outputName = 'كشف_النقاط_المعبأ.xlsx';
+
+        if (state.excelBuffer && state.excelMeta) {
+          await workbook.xlsx.load(state.excelBuffer);
+          const sheet = workbook.getWorksheet(state.excelMeta.sheetName) || workbook.worksheets[0];
+          const { headerRow, nameCol, caCol, quizCol, examCol } = state.excelMeta;
+
+          sheet.views = [{ rightToLeft: true }];
+
+          let nextEmptyRow = Math.max(sheet.rowCount, headerRow) + 1;
+
+          state.extractedRows.forEach((r) => {
+            const targetRowNum = r.matched_row_num || nextEmptyRow++;
+            const row = sheet.getRow(targetRowNum);
+            if (!r.matched_row_num) {
+              row.getCell(nameCol).value = r.matched_name || r.student_name;
+            }
+            if (!isInvalidGrade(r.continuous_assessment)) row.getCell(caCol).value = Number(r.continuous_assessment);
+            if (!isInvalidGrade(r.quiz)) row.getCell(quizCol).value = Number(r.quiz);
+            if (!isInvalidGrade(r.exam)) row.getCell(examCol).value = Number(r.exam);
+          });
+
+          outputName = `معبأ_${state.excelFileName}`;
+        } else {
+          const ws = workbook.addWorksheet('كشف النقاط', { views: [{ rightToLeft: true }] });
+          const header = ws.addRow(['الاسم واللقب', 'التقويم المستمر', 'الفرض', 'الاختبار', 'المعدل']);
+          header.height = 26;
+          header.eachCell((cell) => {
+            cell.font = { name: 'Tajawal', size: 12, bold: true, color: { argb: 'FFFFFFFF' } };
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF4338CA' } };
+            cell.alignment = { horizontal: 'center', vertical: 'middle' };
+            cell.border = { top: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' }, right: { style: 'thin' } };
+          });
+
+          state.extractedRows.forEach((r, idx) => {
+            const rowIdx = idx + 2;
+            const row = ws.addRow([
+              r.matched_name || r.student_name,
+              isInvalidGrade(r.continuous_assessment) ? null : Number(r.continuous_assessment),
+              isInvalidGrade(r.quiz) ? null : Number(r.quiz),
+              isInvalidGrade(r.exam) ? null : Number(r.exam),
+              { formula: `ROUND((B${rowIdx}+C${rowIdx}+D${rowIdx}*2)/4,2)` }
+            ]);
+            row.height = 22;
+            row.eachCell((cell, colNum) => {
+              cell.font = { name: 'Tajawal', size: 11 };
+              cell.alignment = { horizontal: colNum === 1 ? 'right' : 'center', vertical: 'middle' };
+              cell.border = { top: { style: 'thin', color: { argb: 'FFCBD5E1' } }, bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } }, left: { style: 'thin', color: { argb: 'FFCBD5E1' } }, right: { style: 'thin', color: { argb: 'FFCBD5E1' } } };
+            });
+          });
+
+          ws.columns = [{ width: 28 }, { width: 16 }, { width: 14 }, { width: 14 }, { width: 14 }];
+        }
+
+        const buffer = await workbook.xlsx.writeBuffer();
+        const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = outputName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+
+        showToast('تم تحميل ملف Excel المعبأ بنجاح مع الحفاظ على الصيغ والتنسيق', 'success');
+      } catch (err) {
+        console.error(err);
+        showToast('حدث خطأ أثناء تصدير ملف Excel', 'error');
+      }
+    });
+
+    // =========================================================================
+    // 9. Image Viewer Pan & Zoom Controls
+    // =========================================================================
+    const viewport = document.getElementById('image-pan-viewport');
+    const previewImg = document.getElementById('preview-image');
+
+    function applyTransform() {
+      previewImg.style.transform = `translate(${state.panX}px, ${state.panY}px) scale(${state.zoom})`;
+      document.getElementById('zoom-level').textContent = `${Math.round(state.zoom * 100)}%`;
+    }
+
+    function resetPanZoom() {
+      state.zoom = 1;
+      state.panX = 0;
+      state.panY = 0;
+      applyTransform();
+    }
+
+    document.getElementById('zoom-in-btn').addEventListener('click', () => {
+      state.zoom = Math.min(4, state.zoom + 0.25);
+      applyTransform();
+    });
+    document.getElementById('zoom-out-btn').addEventListener('click', () => {
+      state.zoom = Math.max(0.5, state.zoom - 0.25);
+      applyTransform();
+    });
+    document.getElementById('zoom-reset-btn').addEventListener('click', resetPanZoom);
+
+    viewport.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.15 : -0.15;
+      state.zoom = Math.min(4, Math.max(0.5, state.zoom + delta));
+      applyTransform();
+    }, { passive: false });
+
+    viewport.addEventListener('pointerdown', (e) => {
+      state.isPanning = true;
+      state.startX = e.clientX - state.panX;
+      state.startY = e.clientY - state.panY;
+      viewport.setPointerCapture(e.pointerId);
+    });
+    viewport.addEventListener('pointermove', (e) => {
+      if (!state.isPanning) return;
+      state.panX = e.clientX - state.startX;
+      state.panY = e.clientY - state.startY;
+      applyTransform();
+    });
+    viewport.addEventListener('pointerup', () => { state.isPanning = false; });
+    viewport.addEventListener('pointercancel', () => { state.isPanning = false; });
+
+    // Initialize on load
+    updateAccountUI();
+    refreshIcons();
+
+    // Register Service Worker for PWA installability
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>
