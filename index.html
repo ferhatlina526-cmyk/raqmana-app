@@ -18,26 +18,41 @@
   <script src="https://unpkg.com/lucide@latest"></script>
 
   <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          fontFamily: {
-            sans: ['Tajawal', 'Cairo', 'sans-serif'],
-            display: ['Cairo', 'Tajawal', 'sans-serif'],
-          },
-          colors: {
-            brand: {
-              50: '#eef2ff',
-              100: '#e0e7ff',
-              500: '#4f46e5',
-              600: '#4338ca',
-              700: '#3730a3',
-              900: '#1e1b4b',
-            }
-          }
-        }
-      }
+    const FREE_TERM_TRIAL = {
+  code: 'FREE-TERM-TRIAL',
+  planLabel: 'فصل تجريبي مجاني',
+  days: 90,
+  credits: 30,
+};
+
+function ensureTrialSubscription(acc) {
+  if (!acc) return null;
+  if (!acc.subscription) {
+    acc.subscription = {
+      code: FREE_TERM_TRIAL.code,
+      planLabel: FREE_TERM_TRIAL.planLabel,
+      expiresAt: new Date(Date.now() + FREE_TERM_TRIAL.days * 24 * 60 * 60 * 1000).toISOString(),
+      totalCredits: FREE_TERM_TRIAL.credits,
+      remainingCredits: FREE_TERM_TRIAL.credits,
+      isTrial: true,
     };
+  }
+  return acc;
+}
+    let acc = loadAccountState();
+if (!acc) {
+  acc = ensureTrialSubscription({
+    email: 'trial@raqmana.app',
+    name: 'أستاذ (فترة تجريبية)',
+    subscription: null,
+  });
+  saveAccountState(acc);
+  updateAccountUI();
+} else if (!acc.subscription) {
+  acc = ensureTrialSubscription(acc);
+  saveAccountState(acc);
+  updateAccountUI();
+}
   </script>
 
   <style>
