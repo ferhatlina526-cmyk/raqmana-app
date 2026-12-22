@@ -564,4 +564,574 @@
       document.getElementById('auth-modal-title').textContent = isReg ? 'إنشاء حساب جديد' : 'تسجيل الدخول';
       document.getElementById('auth-name-wrap').classList.toggle('hidden', !isReg);
       document.getElementById('auth-submit-btn').textContent = isReg ? 'إنشاء الحساب' : 'دخول إلى الحساب';
-      document.getElementById('tab-login').className
+      document.getElementById('tab-login').className = !isReg
+        ? 'py-2 rounded-lg text-xs font-bold bg-white text-slate-900 shadow-sm transition'
+        : 'py-2 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 transition';
+      document.getElementById('tab-register').className = isReg
+        ? 'py-2 rounded-lg text-xs font-bold bg-white text-slate-900 shadow-sm transition'
+        : 'py-2 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 transition';
+    }
+
+    document.getElementById('open-auth-btn').addEventListener('click', () => { setAuthTab('login'); authModal.classList.remove('hidden'); refreshIcons(); });
+    document.getElementById('close-auth-btn').addEventListener('click', () => authModal.classList.add('hidden'));
+    authModal.addEventListener('click', (e) => { if (e.target === authModal) authModal.classList.add('hidden'); });
+    document.getElementById('tab-login').addEventListener('click', () => setAuthTab('login'));
+    document.getElementById('tab-register').addEventListener('click', () => setAuthTab('register'));
+
+    document.getElementById('auth-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const email = document.getElementById('auth-email').value.trim().toLowerCase();
+      const nameInput = document.getElementById('auth-name').value.trim();
+      const existing = loadAccountState();
+      const account = ensureTrialSubscription({
+        email,
+        name: authMode === 'register' && nameInput ? nameInput : (existing?.name || email.split('@')[0]),
+        subscription: existing && existing.email === email ? existing.subscription : null,
+      });
+      saveAccountState(account);
+      updateAccountUI();
+      authModal.classList.add('hidden');
+      showToast(authMode === 'register' ? 'تم إنشاء الحساب وتفعيل الفصل التجريبي المجاني' : 'تم تسجيل الدخول بنجاح', 'success');
+    });
+
+    document.getElementById('logout-btn').addEventListener('click', () => { localStorage.removeItem('raqmana_account'); updateAccountUI(); showToast('تم تسجيل الخروج', 'info'); });
+    document.getElementById('open-billing-btn').addEventListener('click', () => { billingModal.classList.remove('hidden'); refreshIcons(); });
+    document.getElementById('close-billing-btn').addEventListener('click', () => billingModal.classList.add('hidden'));
+    billingModal.addEventListener('click', (e) => { if (e.target === billingModal) billingModal.classList.add('hidden'); });
+
+    document.getElementById('activate-license-btn').addEventListener('click', () => {
+      const code = document.getElementById('license-code-input').value.trim().toUpperCase();
+      let acc = loadAccountState() || { email: 'teacher@raqmana.app', name: 'أستاذ مشترك', subscription: null };
+      let days = 0, credits = 0, planLabel = '';
+      if (code === 'RAQMANA-TERM-200') { days = 90; credits = 30; planLabel = 'فصل واحد - 200 دج'; }
+      else if (code === 'RAQMANA-3TERMS-500') { days = 270; credits = 120; planLabel = '3 فصول - 500 دج'; }
+      else { showToast('كود التفعيل غير صالح. تحقق من الكود بعد إتمام الدفع.', 'error'); return; }
+
+      acc.subscription = {
+        code, planLabel, isTrial: false,
+        expiresAt: new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString(),
+        totalCredits: credits, remainingCredits: credits
+      };
+      saveAccountState(acc);
+      updateAccountUI();
+      billingModal.classList.add('hidden');
+      showToast(`تم تفعيل الاشتراك (${planLabel} - ${credits} كشف) بنجاح!`, 'success');
+    });
+
+    const state = {
+      image1DataUrl: null, image1Name: '', image2DataUrl: null, image2Name: '',
+      activePreviewSlot: 1, excelBuffer: null, excelFileName: '', excelMeta: null,
+      extractedRows: [], zoom: 1, panX: 0, panY: 0, isPanning: false, startX: 0, startY: 0,
+    };
+
+    const demoStudentsPart1 = [
+      { scannedName: 'بن علي أحمد', ca: 15.5, quiz: 14, exam: 16, confidence: 'high' },
+      { scannedName: 'مرابط سارة', ca: 17, quiz: 16.5, exam: 18, confidence: 'high' },
+      { scannedName: 'قاسي يوسف', ca: 11, quiz: 9.5, exam: 12, confidence: 'low' },
+    ];
+    const demoStudentsPart2 = [
+      { scannedName: 'بوطالب أمينة', ca: 14, quiz: 15, exam: 22, confidence: 'high' },
+      { scannedName: 'زروقي كريم', ca: 13, quiz: 12.5, exam: 13.5, confidence: 'high' },
+    ];
+
+    function buildDemoImageDataUrl(partTitle, rows) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 760; canvas.height = 420;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#1e1b4b'; ctx.font = 'bold 22px Tajawal, sans-serif'; ctx.textAlign = 'right';
+      ctx.fillText(partTitle, 720, 48);
+      const cols = ['الاسم واللقب', 'التقويم', 'الفرض', 'الاختبار'];
+      const colX = [720, 420, 300, 180];
+      ctx.fillStyle = '#eef2ff'; ctx.fillRect(60, 74, 680, 42);
+      ctx.strokeStyle = '#cbd5e1'; ctx.strokeRect(60, 74, 680, 42);
+      ctx.fillStyle = '#3730a3'; ctx.font = 'bold 16px Tajawal, sans-serif';
+      cols.forEach((c, i) => ctx.fillText(c, colX[i] - 12, 101));
+      rows.forEach((s, i) => {
+        const y = 116 + i * 56;
+        ctx.strokeStyle = '#e2e8f0'; ctx.strokeRect(60, y, 680, 56);
+        ctx.fillStyle = '#0f172a'; ctx.font = '18px Tajawal, sans-serif';
+        ctx.fillText(s.scannedName, colX[0] - 12, y + 34);
+        ctx.fillText(String(s.ca), colX[1] - 12, y + 34);
+        ctx.fillText(String(s.quiz), colX[2] - 12, y + 34);
+        ctx.fillStyle = s.exam > 20 ? '#dc2626' : '#0f172a';
+        ctx.fillText(String(s.exam), colX[3] - 12, y + 34);
+      });
+      return canvas.toDataURL('image/png');
+    }
+
+    function syncPreviewImage() {
+      const tabs = document.getElementById('preview-tabs');
+      const has2 = Boolean(state.image2DataUrl);
+      tabs.classList.toggle('hidden', !has2);
+      if (!has2 || state.activePreviewSlot === 1) {
+        state.activePreviewSlot = 1;
+        document.getElementById('preview-image').src = state.image1DataUrl || '';
+      } else {
+        document.getElementById('preview-image').src = state.image2DataUrl || state.image1DataUrl || '';
+      }
+      tabs.querySelectorAll('[data-preview-slot]').forEach((btn) => {
+        const slot = Number(btn.dataset.previewSlot);
+        btn.className = slot === state.activePreviewSlot
+          ? 'px-2 py-0.5 rounded-md text-[11px] font-bold bg-brand-600 text-white'
+          : 'px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-200 text-slate-700';
+      });
+    }
+
+    function updateImagesPill() {
+      const pill = document.getElementById('image-status-pill');
+      const count = (state.image1DataUrl ? 1 : 0) + (state.image2DataUrl ? 1 : 0);
+      if (count === 0) {
+        pill.textContent = 'في الانتظار';
+        pill.className = 'text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-500';
+      } else {
+        pill.textContent = count === 2 ? 'صورتان جاهزتان' : 'صورة 1 جاهزة';
+        pill.className = 'text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-brand-100 text-brand-700';
+      }
+    }
+
+    document.querySelectorAll('[data-preview-slot]').forEach((btn) => {
+      btn.addEventListener('click', () => { state.activePreviewSlot = Number(btn.dataset.previewSlot); resetPanZoom(); syncPreviewImage(); });
+    });
+
+    document.getElementById('demo-btn').addEventListener('click', () => {
+      state.image1DataUrl = buildDemoImageDataUrl('كشف نقاط تجريبي — الجزء 1', demoStudentsPart1);
+      state.image1Name = 'جزء_1_نموذج.png';
+      state.image2DataUrl = buildDemoImageDataUrl('كشف نقاط تجريبي — الجزء 2', demoStudentsPart2);
+      state.image2Name = 'جزء_2_نموذج.png';
+      state.activePreviewSlot = 1;
+      document.getElementById('image1-file-name').textContent = state.image1Name;
+      document.getElementById('image1-file-info').classList.remove('hidden');
+      document.getElementById('image2-file-name').textContent = state.image2Name;
+      document.getElementById('image2-file-info').classList.remove('hidden');
+      updateImagesPill(); syncPreviewImage();
+
+      const combined = [...demoStudentsPart1, ...demoStudentsPart2];
+      state.extractedRows = combined.map((s, idx) => ({
+        id: idx + 1, row_index: idx + 1, student_name: s.scannedName, matched_row_num: null,
+        matched_name: s.scannedName, match_score: 1, continuous_assessment: s.ca, quiz: s.quiz, exam: s.exam, confidence: s.confidence,
+      }));
+      renderReviewTable();
+      document.getElementById('review-section').classList.remove('hidden');
+      document.getElementById('review-section').scrollIntoView({ behavior: 'smooth' });
+      showToast('تم تحميل نموذج مقسّم على صورتين (بدون خصم رصيد)', 'info');
+    });
+
+    const image1Input = document.getElementById('image1-input');
+    image1Input.addEventListener('change', (e) => {
+      const file = e.target.files?.[0]; if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        state.image1DataUrl = reader.result; state.image1Name = file.name; state.activePreviewSlot = 1;
+        document.getElementById('image1-file-name').textContent = file.name;
+        document.getElementById('image1-file-info').classList.remove('hidden');
+        updateImagesPill(); syncPreviewImage();
+      };
+      reader.readAsDataURL(file);
+    });
+    document.getElementById('remove-image1-btn').addEventListener('click', () => {
+      state.image1DataUrl = null; state.image1Name = ''; image1Input.value = '';
+      document.getElementById('image1-file-info').classList.add('hidden');
+      updateImagesPill(); syncPreviewImage();
+    });
+
+    const image2Input = document.getElementById('image2-input');
+    image2Input.addEventListener('change', (e) => {
+      const file = e.target.files?.[0]; if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        state.image2DataUrl = reader.result; state.image2Name = file.name;
+        document.getElementById('image2-file-name').textContent = file.name;
+        document.getElementById('image2-file-info').classList.remove('hidden');
+        updateImagesPill(); syncPreviewImage();
+      };
+      reader.readAsDataURL(file);
+    });
+    document.getElementById('remove-image2-btn').addEventListener('click', () => {
+      state.image2DataUrl = null; state.image2Name = ''; image2Input.value = '';
+      document.getElementById('image2-file-info').classList.add('hidden');
+      state.activePreviewSlot = 1; updateImagesPill(); syncPreviewImage();
+    });
+
+    const excelInput = document.getElementById('excel-input');
+    excelInput.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0]; if (!file) return;
+      const buffer = await file.arrayBuffer();
+      state.excelBuffer = buffer; state.excelFileName = file.name;
+      try {
+        const wb = new ExcelJS.Workbook();
+        await wb.xlsx.load(buffer.slice(0));
+        const ws = wb.worksheets[0];
+        const students = [];
+        let headerRow = 1, nameCol = 1, caCol = 2, quizCol = 3, examCol = 4;
+        ws.eachRow((row, rowNumber) => {
+          const vals = row.values;
+          const joined = vals.join(' ');
+          if (/الاسم|تلميذ|لقب/i.test(joined) && rowNumber <= 12) {
+            headerRow = rowNumber;
+            vals.forEach((v, cIdx) => {
+              const s = String(v || '');
+              if (/الاسم|تلميذ|لقب/i.test(s)) nameCol = cIdx;
+              else if (/تقويم|مستمر/i.test(s)) caCol = cIdx;
+              else if (/فرض/i.test(s)) quizCol = cIdx;
+              else if (/اختبار|امتحان/i.test(s)) examCol = cIdx;
+            });
+          } else if (rowNumber > headerRow) {
+            const nameVal = String(row.getCell(nameCol).value || '').trim();
+            if (nameVal) students.push({ rowNum: rowNumber, name: nameVal });
+          }
+        });
+        state.excelMeta = { sheetName: ws.name, headerRow, nameCol, caCol, quizCol, examCol, students };
+        document.getElementById('excel-file-name').textContent = file.name;
+        document.getElementById('excel-file-info').classList.remove('hidden');
+        document.getElementById('excel-status-pill').textContent = 'جاهز';
+        document.getElementById('excel-status-pill').className = 'text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700';
+        document.getElementById('excel-detected-meta').innerHTML = `
+          <div class="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">الورقة: <strong>${ws.name}</strong></div>
+          <div class="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">العناوين: <strong>صف ${headerRow}</strong></div>
+          <div class="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">التلاميذ: <strong>${students.length}</strong></div>
+          <div class="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">الصيغ: <strong>محفوظة</strong></div>
+        `;
+      } catch {
+        showToast('تعذر قراءة قالب Excel، تأكد أنه بصيغة .xlsx', 'error');
+      }
+    });
+
+    document.getElementById('remove-excel-btn').addEventListener('click', () => {
+      state.excelBuffer = null; state.excelFileName = ''; state.excelMeta = null; excelInput.value = '';
+      document.getElementById('excel-file-info').classList.add('hidden');
+      document.getElementById('excel-status-pill').textContent = 'اختياري';
+      document.getElementById('excel-status-pill').className = 'text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-500';
+    });
+
+    function matchStudentToExcel(scannedName) {
+      if (!state.excelMeta || !state.excelMeta.students?.length) return { rowNum: null, name: scannedName, score: 1 };
+      const norm = (s) => s.replace(/[^\u0600-\u06FF\s]/g, '').replace(/\s+/g, ' ').trim();
+      const target = norm(scannedName);
+      let best = { rowNum: null, name: scannedName, score: 0 };
+      for (const st of state.excelMeta.students) {
+        const cand = norm(st.name);
+        if (!cand) continue;
+        if (cand === target) return { rowNum: st.rowNum, name: st.name, score: 1 };
+        const a = new Set(target.split(' ')), b = new Set(cand.split(' '));
+        const inter = [...a].filter((x) => b.has(x)).length;
+        const score = inter / Math.max(a.size, b.size, 1);
+        if (score > best.score) best = { rowNum: st.rowNum, name: st.name, score };
+      }
+      return best.score >= 0.5 ? best : { rowNum: null, name: scannedName, score: best.score };
+    }
+
+    const WORKER_URL = 'https://damp-mountain-e314.ferhatlina526.workers.dev';
+
+    async function extractRowsFromWorker(images) {
+      const res = await fetch(WORKER_URL, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ images }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'فشل الاتصال بخادم الذكاء الاصطناعي');
+      return Array.isArray(data.rows) ? data.rows : [];
+    }
+
+    document.getElementById('extract-btn').addEventListener('click', async () => {
+      if (!state.image1DataUrl) { showToast('يرجى رفع الجزء الأول من صورة الكشف أولاً (أو جرّب «تجربة نموذج»)', 'warning'); return; }
+
+      let acc = loadAccountState();
+      if (!acc) {
+        acc = ensureTrialSubscription({
+          email: 'trial@raqmana.app',
+          name: 'أستاذ (فترة تجريبية)',
+          subscription: null,
+        });
+        saveAccountState(acc);
+        updateAccountUI();
+      } else if (!acc.subscription) {
+        acc = ensureTrialSubscription(acc);
+        saveAccountState(acc);
+        updateAccountUI();
+      }
+
+      if (!isSubscriptionActive(acc)) {
+        billingModal.classList.remove('hidden');
+        showToast('انتهى رصيد الكشوف في باقتك.', 'warning');
+        return;
+      }
+
+      const loadingPanel = document.getElementById('loading-panel');
+      loadingPanel.classList.remove('hidden');
+      let succeeded = false;
+      try {
+        const imagesToSend = [state.image1DataUrl];
+        if (state.image2DataUrl) imagesToSend.push(state.image2DataUrl);
+        const mergedRawRows = await extractRowsFromWorker(imagesToSend);
+        if (!Array.isArray(mergedRawRows) || mergedRawRows.length === 0) throw new Error('لم يتم العثور على صفوف صالحة في الصورة');
+
+        state.extractedRows = mergedRawRows.map((r, idx) => {
+          const match = matchStudentToExcel(r.student_name);
+          return {
+            id: idx + 1, row_index: idx + 1, student_name: r.student_name || '', matched_row_num: match.rowNum,
+            matched_name: match.name, match_score: match.score, continuous_assessment: r.continuous_assessment,
+            quiz: r.quiz, exam: r.exam, confidence: r.confidence === 'low' ? 'low' : 'high',
+          };
+        });
+        succeeded = true;
+
+        const currentAcc = loadAccountState();
+        if (currentAcc?.subscription) {
+          currentAcc.subscription.remainingCredits = Math.max(0, Number(currentAcc.subscription.remainingCredits || 0) - 1);
+          saveAccountState(currentAcc); updateAccountUI();
+        }
+        renderReviewTable();
+        document.getElementById('review-section').classList.remove('hidden');
+        document.getElementById('review-section').scrollIntoView({ behavior: 'smooth' });
+        showToast('تم استخراج الكشف بنجاح وخصم كشف واحد من رصيدك', 'success');
+      } catch (err) {
+        console.error(err);
+        if (!succeeded) showToast((err.message || 'فشل الاستخراج') + ' — لم يتم خصم أي رصيد من اشتراكك.', 'error');
+      } finally {
+        loadingPanel.classList.add('hidden');
+      }
+    });
+
+    function isEmptyGrade(val) {
+      return val === null || val === undefined || String(val).trim() === '';
+    }
+
+    function isInvalidGrade(val) {
+      if (isEmptyGrade(val)) return false;
+      const num = Number(val);
+      return Number.isNaN(num) || num < 0 || num > 20;
+    }
+
+    function hasExportableGrade(val) {
+      return !isEmptyGrade(val) && !isInvalidGrade(val);
+    }
+
+    function calcAverage(r) {
+      if (
+        isEmptyGrade(r.continuous_assessment) || isEmptyGrade(r.quiz) || isEmptyGrade(r.exam) ||
+        isInvalidGrade(r.continuous_assessment) || isInvalidGrade(r.quiz) || isInvalidGrade(r.exam)
+      ) return '—';
+      const avg = (Number(r.continuous_assessment) + Number(r.quiz) + Number(r.exam) * 2) / 4;
+      return avg.toFixed(2);
+    }
+
+    function getRowStatus(r) {
+      if (isInvalidGrade(r.continuous_assessment) || isInvalidGrade(r.quiz) || isInvalidGrade(r.exam)) return 'invalid';
+      if (isEmptyGrade(r.continuous_assessment) || isEmptyGrade(r.quiz) || isEmptyGrade(r.exam)) return 'incomplete';
+      if (r.confidence === 'low') return 'low';
+      return 'high';
+    }
+
+    function updateStats() {
+      const total = state.extractedRows.length;
+      let high = 0, low = 0, invalid = 0;
+
+      state.extractedRows.forEach((r) => {
+        const status = getRowStatus(r);
+        if (status === 'invalid') invalid++;
+        else if (status === 'low' || status === 'incomplete') low++;
+        else high++;
+      });
+
+      document.getElementById('stat-total').textContent = total;
+      document.getElementById('stat-high').textContent = high;
+      document.getElementById('stat-low').textContent = low;
+      document.getElementById('stat-invalid').textContent = invalid;
+
+      document.getElementById('export-mode-label').textContent = state.excelBuffer
+        ? `التصدير إلى القالب: ${state.excelFileName} (مع حفظ الصيغ)`
+        : 'التصدير إلى قالب Excel افتراضي نظيف (.xlsx)';
+    }
+
+    function renderReviewTable() {
+      const tbody = document.getElementById('grades-tbody');
+      tbody.innerHTML = '';
+
+      state.extractedRows.forEach((row, idx) => {
+        const tr = document.createElement('tr');
+        const status = getRowStatus(row);
+        const isLow = row.confidence === 'low';
+
+        tr.className = status === 'invalid'
+          ? 'bg-rose-50/40 hover:bg-rose-50/70 transition'
+          : (status === 'low' ? 'bg-amber-50/40 hover:bg-amber-50/70 transition' : 'hover:bg-slate-50 transition');
+
+        const caClass = isInvalidGrade(row.continuous_assessment) ? 'cell-invalid' : (isLow ? 'cell-low-confidence' : '');
+        const quizClass = isInvalidGrade(row.quiz) ? 'cell-invalid' : (isLow ? 'cell-low-confidence' : '');
+        const examClass = isInvalidGrade(row.exam) ? 'cell-invalid' : (isLow ? 'cell-low-confidence' : '');
+
+        const statusBadge = status === 'invalid'
+          ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700">قيمة خاطئة</span>`
+          : status === 'incomplete'
+            ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600">غير مكتمل</span>`
+            : status === 'low'
+              ? `<button data-verify="${idx}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 hover:bg-amber-200 transition" title="انقر لتأكيد القيمة">تأكيد ✓</button>`
+              : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">موثوق</span>`;
+
+        const matchHint = state.excelMeta && row.matched_row_num
+          ? `<div class="text-[10px] text-emerald-700 font-medium mt-0.5">مطابق لصف ${row.matched_row_num} (${Math.round(row.match_score * 100)}%)</div>`
+          : '';
+
+        tr.innerHTML = `
+          <td class="px-3 py-2.5 text-center text-xs font-bold text-slate-400">${idx + 1}</td>
+          <td class="px-3 py-2.5">
+            <input type="text" data-idx="${idx}" data-field="matched_name" value="${(row.matched_name || row.student_name || '').replace(/"/g, '&quot;')}"
+              class="w-full px-2 py-1 rounded-lg border border-transparent hover:border-slate-300 focus:border-brand-500 focus:bg-white bg-transparent text-xs sm:text-sm font-bold text-slate-800 outline-none transition" />
+            ${matchHint}
+          </td>
+          <td class="px-2 py-2.5 text-center">
+            <input type="number" step="0.25" min="0" max="20" data-idx="${idx}" data-field="continuous_assessment" value="${row.continuous_assessment ?? ''}"
+              class="w-16 text-center px-1.5 py-1 rounded-lg border border-slate-200 focus:border-brand-500 focus:ring-2 focus:ring-brand-100 outline-none font-bold text-sm transition ${caClass}" />
+          </td>
+          <td class="px-2 py-2.5 text-center">
+            <input type="number" step="0.25" min="0" max="20" data-idx="${idx}" data-field="quiz" value="${row.quiz ?? ''}"
+              class="w-16 text-center px-1.5 py-1 rounded-lg border border-slate-200 focus:border-brand-500 focus:ring-2 focus:ring-brand-100 outline-none font-bold text-sm transition ${quizClass}" />
+          </td>
+          <td class="px-2 py-2.5 text-center">
+            <input type="number" step="0.25" min="0" max="20" data-idx="${idx}" data-field="exam" value="${row.exam ?? ''}"
+              class="w-16 text-center px-1.5 py-1 rounded-lg border border-slate-200 focus:border-brand-500 focus:ring-2 focus:ring-brand-100 outline-none font-bold text-sm transition ${examClass}" />
+          </td>
+          <td class="px-2 py-2.5 text-center font-display font-extrabold text-sm text-brand-700">${calcAverage(row)}</td>
+          <td class="px-2 py-2.5 text-center">${statusBadge}</td>
+          <td class="px-2 py-2.5 text-center">
+            <button data-delete="${idx}" class="p-1 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition" title="حذف الصف">
+              <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+          </td>
+        `;
+        tbody.appendChild(tr);
+      });
+
+      tbody.querySelectorAll('input').forEach((input) => {
+        input.addEventListener('change', (e) => {
+          const idx = Number(e.target.dataset.idx);
+          const field = e.target.dataset.field;
+          const val = e.target.value;
+          if (field === 'matched_name') {
+            state.extractedRows[idx].matched_name = val;
+            state.extractedRows[idx].student_name = val;
+          } else {
+            state.extractedRows[idx][field] = isEmptyGrade(val) ? null : Number(val);
+            state.extractedRows[idx].confidence = 'high';
+          }
+          renderReviewTable();
+        });
+      });
+
+      tbody.querySelectorAll('[data-verify]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          state.extractedRows[Number(e.currentTarget.dataset.verify)].confidence = 'high';
+          renderReviewTable();
+        });
+      });
+
+      tbody.querySelectorAll('[data-delete]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          state.extractedRows.splice(Number(e.currentTarget.dataset.delete), 1);
+          renderReviewTable();
+        });
+      });
+
+      updateStats();
+      refreshIcons();
+    }
+
+    document.getElementById('add-row-btn').addEventListener('click', () => {
+      state.extractedRows.push({
+        id: Date.now(), row_index: state.extractedRows.length + 1, student_name: 'تلميذ جديد',
+        matched_row_num: null, matched_name: 'تلميذ جديد', match_score: 1,
+        continuous_assessment: null, quiz: null, exam: null, confidence: 'high',
+      });
+      renderReviewTable();
+    });
+
+    document.getElementById('export-btn').addEventListener('click', async () => {
+      try {
+        const workbook = new ExcelJS.Workbook();
+        let outputName = 'كشف_النقاط_المعبأ.xlsx';
+
+        if (state.excelBuffer && state.excelMeta) {
+          await workbook.xlsx.load(state.excelBuffer);
+          const sheet = workbook.getWorksheet(state.excelMeta.sheetName) || workbook.worksheets[0];
+          const { headerRow, nameCol, caCol, quizCol, examCol } = state.excelMeta;
+          sheet.views = [{ rightToLeft: true }];
+          let nextEmptyRow = Math.max(sheet.rowCount, headerRow) + 1;
+
+          state.extractedRows.forEach((r) => {
+            const targetRowNum = r.matched_row_num || nextEmptyRow++;
+            const row = sheet.getRow(targetRowNum);
+            if (!r.matched_row_num) row.getCell(nameCol).value = r.matched_name || r.student_name;
+            if (hasExportableGrade(r.continuous_assessment)) row.getCell(caCol).value = Number(r.continuous_assessment);
+            if (hasExportableGrade(r.quiz)) row.getCell(quizCol).value = Number(r.quiz);
+            if (hasExportableGrade(r.exam)) row.getCell(examCol).value = Number(r.exam);
+          });
+          outputName = `معبأ_${state.excelFileName}`;
+        } else {
+          const ws = workbook.addWorksheet('كشف النقاط', { views: [{ rightToLeft: true }] });
+          const header = ws.addRow(['الاسم واللقب', 'التقويم المستمر', 'الفرض', 'الاختبار', 'المعدل']);
+          header.height = 26;
+          header.eachCell((cell) => {
+            cell.font = { name: 'Tajawal', size: 12, bold: true, color: { argb: 'FFFFFFFF' } };
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF4338CA' } };
+            cell.alignment = { horizontal: 'center', vertical: 'middle' };
+            cell.border = { top: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' }, right: { style: 'thin' } };
+          });
+
+          state.extractedRows.forEach((r, idx) => {
+            const rowIdx = idx + 2;
+            const row = ws.addRow([
+              r.matched_name || r.student_name,
+              hasExportableGrade(r.continuous_assessment) ? Number(r.continuous_assessment) : null,
+              hasExportableGrade(r.quiz) ? Number(r.quiz) : null,
+              hasExportableGrade(r.exam) ? Number(r.exam) : null,
+              { formula: `ROUND((B${rowIdx}+C${rowIdx}+D${rowIdx}*2)/4,2)` }
+            ]);
+            row.height = 22;
+            row.eachCell((cell, colNum) => {
+              cell.font = { name: 'Tajawal', size: 11 };
+              cell.alignment = { horizontal: colNum === 1 ? 'right' : 'center', vertical: 'middle' };
+              cell.border = { top: { style: 'thin', color: { argb: 'FFCBD5E1' } }, bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } }, left: { style: 'thin', color: { argb: 'FFCBD5E1' } }, right: { style: 'thin', color: { argb: 'FFCBD5E1' } } };
+            });
+          });
+          ws.columns = [{ width: 28 }, { width: 16 }, { width: 14 }, { width: 14 }, { width: 14 }];
+        }
+
+        const buffer = await workbook.xlsx.writeBuffer();
+        const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = outputName;
+        document.body.appendChild(a); a.click(); a.remove();
+        URL.revokeObjectURL(url);
+        showToast('تم تحميل ملف Excel المعبأ بنجاح مع الحفاظ على الصيغ والتنسيق', 'success');
+      } catch (err) {
+        console.error(err);
+        showToast('حدث خطأ أثناء تصدير ملف Excel', 'error');
+      }
+    });
+
+    const viewport = document.getElementById('image-pan-viewport');
+    const previewImg = document.getElementById('preview-image');
+    function applyTransform() {
+      previewImg.style.transform = `translate(${state.panX}px, ${state.panY}px) scale(${state.zoom})`;
+      document.getElementById('zoom-level').textContent = `${Math.round(state.zoom * 100)}%`;
+    }
+    function resetPanZoom() { state.zoom = 1; state.panX = 0; state.panY = 0; applyTransform(); }
+    document.getElementById('zoom-in-btn').addEventListener('click', () => { state.zoom = Math.min(4, state.zoom + 0.25); applyTransform(); });
+    document.getElementById('zoom-out-btn').addEventListener('click', () => { state.zoom = Math.max(0.5, state.zoom - 0.25); applyTransform(); });
+    document.getElementById('zoom-reset-btn').addEventListener('click', resetPanZoom);
+    viewport.addEventListener('wheel', (e) => { e.preventDefault(); state.zoom = Math.min(4, Math.max(0.5, state.zoom + (e.deltaY < 0 ? 0.15 : -0.15))); applyTransform(); }, { passive: false });
+    viewport.addEventListener('pointerdown', (e) => { state.isPanning = true; state.startX = e.clientX - state.panX; state.startY = e.clientY - state.panY; viewport.setPointerCapture(e.pointerId); });
+    viewport.addEventListener('pointermove', (e) => { if (!state.isPanning) return; state.panX = e.clientX - state.startX; state.panY = e.clientY - state.startY; applyTransform(); });
+    viewport.addEventListener('pointerup', () => { state.isPanning = false; });
+    viewport.addEventListener('pointercancel', () => { state.isPanning = false; });
+
+    updateAccountUI();
+    refreshIcons();
+
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => { navigator.serviceWorker.register('./sw.js').catch(() => {}); });
+    }
+  </script>
+</body>
+</html>
